@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IPTV 直播源互转（纯前端版）</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f172a;color:#e2e8f0;font-family:-apple-system,"Microsoft YaHei",sans-serif;padding:20px}
+.box{max-width:980px;margin:0 auto;background:#1e293b;border-radius:12px;padding:20px}
+h1{font-size:1.25rem;margin:0 0 6px}
+.sub{color:#94a3b8;font-size:.85rem;margin-bottom:14px}
+.tip{background:#334155;border-radius:8px;padding:10px;font-size:.75rem;color:#cbd5e1;line-height:1.6;margin-bottom:14px}
+textarea{width:100%;height:260px;background:#020617;color:#cbd5e1;border:1px solid #334155;border-radius:8px;padding:12px;font-family:Consolas,monospace;font-size:.78rem;resize:vertical}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+.row>div{flex:1;min-width:180px}
+label{display:block;font-size:.78rem;color:#94a3b8;margin-bottom:6px}
+input,select{width:100%;padding:8px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px}
+.btn{padding:9px 16px;border:none;border-radius:6px;cursor:pointer;margin-right:8px}
+.b1{background:#3b82f6;color:#fff}.b2{background:#10b981;color:#fff}.b3{background:#64748b;color:#fff}
+.msg{background:#064e3b;color:#6ee7b7;padding:10px;border-radius:8px;font-size:.82rem;margin:12px 0}
+.pre{background:#020617;border:1px solid #334155;border-radius:8px;padding:12px;max-height:260px;overflow:auto;font-size:.72rem;white-space:pre-wrap;word-break:break-all;color:#cbd5e1}
+</style>
+</head>
+<body>
+<div class="box">
+<h1>📺 IPTV 直播源互转（纯前端 / Pages 可用）</h1>
+<p class="sub">自动跳过 #genre# 行，保标题 / Logo / 分组 / EPG / 多线路</p>
+<div class="tip">支持：<code>频道名,http://…</code>、<code>频道名|logo|分组|http://…</code>、完整 M3U 原文；原 M3U 粘贴也能整理，反向转 TXT 不丢元数据。</div>
+<textarea id="src" placeholder="在此粘贴源内容或上传文件…"></textarea>
+<div class="row">
+<div><label>方向</label><select id="mode"><option value="auto">自动识别</option><option value="txt2m3u">TXT/逗号 → M3U</option><option value="m3u2txt">M3U → TXT 简写</option></select></div>
+<div><label>文件名</label><input id="fname" value="iptv"></div>
+<div><label>上传文件</label><input id="file" type="file" accept=".txt,.m3u"></div>
+</div>
+<button class="btn b1" onclick="run()">预览</button>
+<button class="btn b3" onclick="clearAll()">清空</button>
+<div id="msg"></div>
+<div id="prev" class="pre" style="display:none"></div>
+<button id="dl" class="btn b2" style="display:none" onclick="download()">下载</button>
+</div>
+<script>
+let resultText='',resultExt='m3u';
+const $=id=>document.getElementById(id);
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('src').value=r.result;run()};r.readAsText(f)};
+function parseLines(raw){
+  const lines=raw.replace(/\r/g,'').split('\n');
+  const items=[];let curGroup='',curInfo={},isM3u=/#EXTM3U/i.test(raw);
+  for(let line of lines){
+    line=line.trim();if(!line)continue;
+    if(/^#genre#/i.test(line)){curGroup=line.replace(/^#genre#,?\s*/i,'').trim();continue}
+    if(/^#EXTM3U/i.test(line))continue;
+    if(/^#EXTINF:/i.test(line)){
+      curInfo={raw:line};
+      const name=(line.match(/,(.*)$/)||[])[1]||'';
+      const tvgName=(line.match(/tvg-name="([^"]*)"/i)||[])[1]||name;
+      const logo=(line.match(/tvg-logo="([^"]*)"/i)||[])[1]||'';
+      const group=(line.match(/group-title="([^"]*)"/i)||[])[1]||curGroup;
+      const epg=(line.match(/tvg-id="([^"]*)"/i)||[])[1]||'';
+      Object.assign(curInfo,{name,tvgName,logo,group,epg});
+      continue;
+    }
+    if(/^#EXTGRP:/i.test(line)){curGroup=line.replace(/^#EXTGRP:/i,'').trim();curInfo.group=curGroup;continue}
+    if(/^#/.test(line))continue;
+    const url=line.match(/https?:\/\/\S+/)?.[0]||(line.includes('://')?line:'');
+    if(!url)continue;
+    let it;
+    if(isM3u||curInfo.name){it={...curInfo,url};curInfo={}}
+    else{
+      let parts=line.split(/[,|]/).map(s=>s.trim()).filter(Boolean);
+      if(parts.length===1){it={name:'频道',url:parts[0],group:curGroup}}
+      else if(parts[0].startsWith('http')){it={name:'频道',url:parts[0],group:curGroup}}
+      else{it={name:parts[0],logo:parts[1]&&!parts[1].startsWith('http')?parts[1]:'',group:parts.find(p=>p&&!p.startsWith('http')&&p!==parts[0])||curGroup,url:parts.find(p=>p.startsWith('http'))||''}}
+    }
+    if(it.url)items.push(it);
+  }
+  return {items,isM3u};
+}
+function toM3u(items){
+  const epgUrl='https://epg.catvod.com/epg.xml';
+  let out='#EXTM3U x-tvg-url="'+epgUrl+'"\n';
+  for(const it of items){
+    const attrs=['tvg-name="'+esc(it.tvgName||it.name)+'"'];
+    if(it.logo)attrs.push('tvg-logo="'+esc(it.logo)+'"');
+    if(it.epg)attrs.push('tvg-id="'+esc(it.epg)+'"');
+    if(it.group)attrs.push('group-title="'+esc(it.group)+'"');
+    out+='#EXTINF:-1 '+attrs.join(' ')+','+(it.name||it.tvgName)+'\n'+it.url+'\n';
+  }
+  return out;
+}
+function toTxt(items){
+  const groups={};
+  for(const it of items){(groups[it.group||'默认']=groups[it.group||'默认']||[]).push(it)}
+  let out='';
+  for(const [g,arr] of Object.entries(groups)){
+    out+=g+',#genre#\n';
+    for(const it of arr){out+=(it.logo?[it.name,it.logo,it.group||g,it.url].join('|'):[it.name,it.url].join(','))+'\n'}
+    out+='\n';
+  }
+  return out;
+}
+const esc=s=>String(s||'').replace(/"/g,'&quot;');
+function run(){
+  const raw=$('src').value,mode=$('mode').value;
+  const {items,isM3u}=parseLines(raw);
+  let dir=mode;
+  if(dir==='auto')dir=isM3u?'m3u2txt':'txt2m3u';
+  resultExt=dir==='txt2m3u'?'m3u':'txt';
+  resultText=dir==='txt2m3u'?toM3u(items):toTxt(items);
+  $('msg').innerHTML='<div class="msg">已生成 '+resultExt.toUpperCase()+'，共 '+items.length+' 条播放地址（方向：'+dir+'）</div>';
+  $('prev').style.display='block';
+  $('prev').textContent=resultText.slice(0,1200)+(resultText.length>1200?'\n...(预览截断)':'');
+  $('dl').style.display='inline-block';
+}
+function download(){
+  const blob=new Blob([resultText],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=($('fname').value||'iptv')+'.'+resultExt;a.click();URL.revokeObjectURL(a.href);
+}
+function clearAll(){$('src').value='';$('msg').innerHTML='';$('prev').style.display='none';$('dl').style.display='none';$('file').value=''}
+</script>
+</body>
+</html>
