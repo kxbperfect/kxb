@@ -1,4 +1,5 @@
 LTX破解,#genre#
+1,https://t36.cdn2020.com/video/m3u8/2026/12/03/2ebb38d8/index.m3u8
 SNOS-518,https://t36.cdn2020.com/video/m3u8/2026/12/03/2ebb38d8/index.m3u8
 START-675,https://t36.cdn2020.com/video/m3u8/2026/12/03/763fcc2d/index.m3u8
 ALDN-628,https://t36.cdn2020.com/video/m3u8/2026/12/03/07feb45c/index.m3u8
