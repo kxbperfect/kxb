@@ -15,109 +15,274 @@ textarea{width:100%;height:260px;background:#020617;color:#cbd5e1;border:1px sol
 .row{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
 .row>div{flex:1;min-width:180px}
 label{display:block;font-size:.78rem;color:#94a3b8;margin-bottom:6px}
-input,select{width:100%;padding:8px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px}
-.btn{padding:9px 16px;border:none;border-radius:6px;cursor:pointer;margin-right:8px}
+input[type=text],select{width:100%;padding:8px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px;box-sizing:border-box}
+.chk{display:flex;align-items:center;gap:6px;font-size:.78rem;color:#cbd5e1;margin:6px 0}
+.btn{padding:9px 16px;border:none;border-radius:6px;cursor:pointer;margin-right:8px;font-size:.85rem}
 .b1{background:#3b82f6;color:#fff}.b2{background:#10b981;color:#fff}.b3{background:#64748b;color:#fff}
-.msg{background:#064e3b;color:#6ee7b7;padding:10px;border-radius:8px;font-size:.82rem;margin:12px 0}
-.pre{background:#020617;border:1px solid #334155;border-radius:8px;padding:12px;max-height:260px;overflow:auto;font-size:.72rem;white-space:pre-wrap;word-break:break-all;color:#cbd5e1}
+.msg{background:#064e3b;color:#6ee7b7;padding:10px;border-radius:8px;font-size:.82rem;margin:12px 0 8px}
+.stat{background:#1e3a8a;color:#bfdbfe;padding:8px 10px;border-radius:8px;font-size:.78rem;margin-bottom:10px}
+.pre{background:#020617;border:1px solid #334155;border-radius:8px;padding:12px;max-height:260px;overflow:auto;font-size:.72rem;white-space:pre-wrap;word-break:break-all;color:#cbd5e1;margin-bottom:10px}
 </style>
 </head>
 <body>
 <div class="box">
 <h1>📺 IPTV 直播源互转（纯前端 / Pages 可用）</h1>
-<p class="sub">自动跳过 #genre# 行，保标题 / Logo / 分组 / EPG / 多线路</p>
-<div class="tip">支持：<code>频道名,http://…</code>、<code>频道名|logo|分组|http://…</code>、完整 M3U 原文；原 M3U 粘贴也能整理，反向转 TXT 不丢元数据。</div>
+<p class="sub">TXT（逗号/竖线）↔ M3U，分组、Logo、EPG、多条线路都保留</p>
+<div class="tip">
+支持：<code>频道名,http://…</code>　<code>频道名|logo地址,http://…</code>　<code>名称|logo|分组|http://…</code>　完整 M3U<br>
+分组行 <code>央视频道,#genre#</code> 会自动识别，转 M3U 时变成 <code>group-title</code>（APTV 等播放器按组分类）
+</div>
 <textarea id="src" placeholder="在此粘贴源内容或上传文件…"></textarea>
 <div class="row">
-<div><label>方向</label><select id="mode"><option value="auto">自动识别</option><option value="txt2m3u">TXT/逗号 → M3U</option><option value="m3u2txt">M3U → TXT 简写</option></select></div>
-<div><label>文件名</label><input id="fname" value="iptv"></div>
-<div><label>上传文件</label><input id="file" type="file" accept=".txt,.m3u"></div>
+<div><label>方向</label><select id="mode">
+<option value="auto">自动识别</option>
+<option value="txt2m3u">TXT/逗号 → M3U</option>
+<option value="m3u2txt">M3U → TXT 简写</option>
+</select></div>
+<div><label>文件名</label><input type="text" id="fname" value="iptv"></div>
+<div><label>EPG 地址（源里没有时用这个）</label><input type="text" id="epg" value="https://epg.catvod.com/epg.xml"></div>
+<div><label>上传文件（≤20MB）</label><input id="file" type="file" accept=".txt,.m3u,.m3u8"></div>
 </div>
+<label class="chk"><input type="checkbox" id="dedup"> 去掉完全重复的地址</label>
+<label class="chk"><input type="checkbox" id="bom"> 下载时加 BOM（Windows 记事本打开不乱码，一般不用勾）</label>
+<div style="margin-top:12px">
 <button class="btn b1" onclick="run()">预览</button>
 <button class="btn b3" onclick="clearAll()">清空</button>
+</div>
 <div id="msg"></div>
 <div id="prev" class="pre" style="display:none"></div>
-<button id="dl" class="btn b2" style="display:none" onclick="download()">下载</button>
+<button id="dl" class="btn b2" style="display:none" onclick="download()">下载文件</button>
 </div>
+
 <script>
-let resultText='',resultExt='m3u';
-const $=id=>document.getElementById(id);
-$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('src').value=r.result;run()};r.readAsText(f)};
-function parseLines(raw){
-  const lines=raw.replace(/\r/g,'').split('\n');
-  const items=[];let curGroup='',curInfo={},isM3u=/#EXTM3U/i.test(raw);
-  for(let line of lines){
-    line=line.trim();if(!line)continue;
-    if(/^#genre#/i.test(line)){curGroup=line.replace(/^#genre#,?\s*/i,'').trim();continue}
-    if(/^#EXTM3U/i.test(line))continue;
-    if(/^#EXTINF:/i.test(line)){
-      curInfo={raw:line};
-      const name=(line.match(/,(.*)$/)||[])[1]||'';
-      const tvgName=(line.match(/tvg-name="([^"]*)"/i)||[])[1]||name;
-      const logo=(line.match(/tvg-logo="([^"]*)"/i)||[])[1]||'';
-      const group=(line.match(/group-title="([^"]*)"/i)||[])[1]||curGroup;
-      const epg=(line.match(/tvg-id="([^"]*)"/i)||[])[1]||'';
-      Object.assign(curInfo,{name,tvgName,logo,group,epg});
+/* ========== 核心转换逻辑（不依赖页面，可单独测试） ========== */
+
+/* 提取播放地址：保留地址后面 |User-Agent=... 这类播放参数 */
+function extractUrl(line){
+  var m = line.match(/(?:https?|rtmp|rtsp|udp|rtp):\/\//i);
+  if (!m) return '';
+  var tail = line.slice(m.index);
+  tail = tail.replace(/\s[\s\S]*$/, '');        // 空格后面的内容不要
+  // 名称|logo|分组|地址 —— 前面那段是 logo，真正地址在后面
+  var parts = tail.split(/\|(?=(?:https?|rtmp|rtsp|udp|rtp):\/\/)/i);
+  return parts[parts.length - 1].trim();
+}
+
+/* 解析 #EXTINF 行，取出 名称 / logo / 分组 */
+function parseExtinf(line){
+  var a = {name:'', logo:'', group:''};
+  var re = /([\w-]+)\s*=\s*"([^"]*)"/g, m;
+  while ((m = re.exec(line)) !== null) {
+    var k = m[1].toLowerCase();
+    if (k === 'tvg-name') a.name = m[2].trim();
+    else if (k === 'tvg-logo') a.logo = m[2].trim();
+    else if (k === 'group-title') a.group = m[2].trim();
+  }
+  // 逗号后面的显示名优先（先抹掉属性值，避免属性里的逗号干扰）
+  var bare = line.replace(/"[^"]*"/g, '');
+  var dm = bare.match(/#EXTINF:[^,]*,\s*([\s\S]+)$/i);
+  if (dm && dm[1].trim() !== '') a.name = dm[1].trim();
+  return a;
+}
+
+/* 统一解析：TXT（逗号/竖线）与 M3U 都走这一套，返回 {epg, items} */
+function parseAll(content){
+  content = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  var lines = content.split('\n');
+  var i, l, m;
+
+  var epg = '';
+  for (i = 0; i < lines.length; i++) {
+    l = lines[i];
+    if (!epg) {
+      m = l.match(/x-tvg-url=["']?([^"'\s]+)/i);
+      if (m) epg = m[1];
+    }
+    if (!epg) {
+      m = l.match(/^#XTVG:\s*(\S+)/i);
+      if (m) epg = m[1];
+    }
+  }
+
+  var items = [];
+  var group = '';      // 当前分组（#genre# / #EXTGRP 继承下来）
+  var pending = null;  // 已读到 EXTINF、等下一行地址
+
+  for (i = 0; i < lines.length; i++) {
+    l = lines[i].trim();
+    if (l === '') continue;
+
+    if (l.charAt(0) === '#') {
+      if (/^#EXTINF:/i.test(l)) {
+        pending = parseExtinf(l);
+        if (pending.group !== '') group = pending.group;
+        continue;
+      }
+      if (/^#EXTGRP:/i.test(l)) {
+        var g0 = l.slice(8).trim();
+        if (g0 !== '') group = g0;
+        continue;
+      }
+      continue; // #EXTM3U / #EXT-X-* / #EXTVLCOPT / #KODIPROP 等一律跳过
+    }
+
+    var url = extractUrl(l);
+    if (url === '') {
+      // 只可能是「组名,#genre#」这种分组行
+      if (/#genre#/i.test(l)) {
+        var g1 = l.replace(/#genre#/gi, '').replace(/^[\s|,;]+/, '').replace(/[\s|,;]+$/, '');
+        if (g1 !== '') group = g1;
+      }
       continue;
     }
-    if(/^#EXTGRP:/i.test(line)){curGroup=line.replace(/^#EXTGRP:/i,'').trim();curInfo.group=curGroup;continue}
-    if(/^#/.test(line))continue;
-    const url=line.match(/https?:\/\/\S+/)?.[0]||(line.includes('://')?line:'');
-    if(!url)continue;
-    let it;
-    if(isM3u||curInfo.name){it={...curInfo,url};curInfo={}}
-    else{
-      let parts=line.split(/[,|]/).map(s=>s.trim()).filter(Boolean);
-      if(parts.length===1){it={name:'频道',url:parts[0],group:curGroup}}
-      else if(parts[0].startsWith('http')){it={name:'频道',url:parts[0],group:curGroup}}
-      else{it={name:parts[0],logo:parts[1]&&!parts[1].startsWith('http')?parts[1]:'',group:parts.find(p=>p&&!p.startsWith('http')&&p!==parts[0])||curGroup,url:parts.find(p=>p.startsWith('http'))||''}}
+
+    if (pending !== null) {
+      // M3U：EXTINF + 地址 配对
+      items.push([pending.name, pending.logo, pending.group !== '' ? pending.group : group, url]);
+      pending = null;
+      continue;
     }
-    if(it.url)items.push(it);
+
+    // TXT：名称|logo|分组|地址  或  名称,地址
+    var head = l.split(url).join('').replace(/[|,;\s]+$/, '').trim();
+    var parts = head === '' ? [] : head.split('|').map(function(s){ return s.trim(); });
+    var name = parts[0] || '';
+    var logo = parts[1] || '';
+    var grp  = parts[2] || '';
+    if (name === '' && head !== '' && head.indexOf('|') === -1) name = head;
+    if (grp === '') grp = group;
+
+    items.push([name, logo, grp, url]);
   }
-  return {items,isM3u};
+
+  return {epg: epg, items: items};
 }
-function toM3u(items){
-  const epgUrl='https://epg.catvod.com/epg.xml';
-  let out='#EXTM3U x-tvg-url="'+epgUrl+'"\n';
-  for(const it of items){
-    const attrs=['tvg-name="'+esc(it.tvgName||it.name)+'"'];
-    if(it.logo)attrs.push('tvg-logo="'+esc(it.logo)+'"');
-    if(it.epg)attrs.push('tvg-id="'+esc(it.epg)+'"');
-    if(it.group)attrs.push('group-title="'+esc(it.group)+'"');
-    out+='#EXTINF:-1 '+attrs.join(' ')+','+(it.name||it.tvgName)+'\n'+it.url+'\n';
+
+function escAttr(s){ return String(s || '').replace(/"/g, "'").replace(/[\r\n]+/g, ' '); }
+
+/* 生成 M3U（分组转 group-title） */
+function buildM3u(epg, items){
+  var out = '#EXTM3U';
+  if (epg) out += ' x-tvg-url="' + escAttr(epg) + '"';
+  out += '\n';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i], name = it[0], logo = it[1], group = it[2], url = it[3];
+    var ext = '#EXTINF:-1';
+    if (name)  ext += ' tvg-name="'    + escAttr(name)  + '"';
+    if (logo)  ext += ' tvg-logo="'    + escAttr(logo)  + '"';
+    if (group) ext += ' group-title="' + escAttr(group) + '"';
+    out += ext + ',' + name + '\n' + url + '\n';
   }
   return out;
 }
-function toTxt(items){
-  const groups={};
-  for(const it of items){(groups[it.group||'默认']=groups[it.group||'默认']||[]).push(it)}
-  let out='';
-  for(const [g,arr] of Object.entries(groups)){
-    out+=g+',#genre#\n';
-    for(const it of arr){out+=(it.logo?[it.name,it.logo,it.group||g,it.url].join('|'):[it.name,it.url].join(','))+'\n'}
-    out+='\n';
+
+/* 生成 TXT（分组行 组名,#genre# + 频道行 名称,地址） */
+function buildTxt(epg, items){
+  var out = epg ? '#XTVG:' + epg + '\n' : '';
+  var cur = null;
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i], name = it[0], logo = it[1], group = it[2], url = it[3];
+    if (group !== '' && group !== cur) {
+      out += group + ',#genre#\n';
+      cur = group;
+    }
+    out += (logo ? name + '|' + logo : name) + ',' + url + '\n';
   }
   return out;
 }
-const esc=s=>String(s||'').replace(/"/g,'&quot;');
+
+/* 去掉完全重复的地址 */
+function dedupItems(items){
+  var seen = {}, out = [], dup = 0;
+  for (var i = 0; i < items.length; i++) {
+    var u = items[i][3];
+    if (seen[u]) { dup++; continue; }
+    seen[u] = 1;
+    out.push(items[i]);
+  }
+  return {items: out, dup: dup};
+}
+
+/* 统计：条数 / 分组数 / 无名条数 */
+function summarize(items){
+  var groups = {}, emptyName = 0;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i][2]) groups[items[i][2]] = 1;
+    if (!items[i][0]) emptyName++;
+  }
+  return {count: items.length, groups: Object.keys(groups).length, emptyName: emptyName};
+}
+</script>
+
+<script>
+/* ========== 界面逻辑 ========== */
+var resultText = '', resultExt = 'm3u';
+var $ = function(id){ return document.getElementById(id); };
+
+$('file').onchange = function(e){
+  var f = e.target.files[0];
+  if (!f) return;
+  if (f.size > 20 * 1024 * 1024) { alert('文件超过 20MB，请拆分后再传'); return; }
+  var fr = new FileReader();
+  fr.onload = function(){
+    var buf = fr.result;
+    var text = new TextDecoder('utf-8').decode(buf);
+    // 出现大量乱码字符，说明原文件可能是 GBK/ANSI 编码
+    if ((text.match(/\uFFFD/g) || []).length > 3) {
+      try { text = new TextDecoder('gbk').decode(buf); } catch (err) {}
+    }
+    $('src').value = text;
+    run();
+  };
+  fr.readAsArrayBuffer(f);
+};
+
 function run(){
-  const raw=$('src').value,mode=$('mode').value;
-  const {items,isM3u}=parseLines(raw);
-  let dir=mode;
-  if(dir==='auto')dir=isM3u?'m3u2txt':'txt2m3u';
-  resultExt=dir==='txt2m3u'?'m3u':'txt';
-  resultText=dir==='txt2m3u'?toM3u(items):toTxt(items);
-  $('msg').innerHTML='<div class="msg">已生成 '+resultExt.toUpperCase()+'，共 '+items.length+' 条播放地址（方向：'+dir+'）</div>';
-  $('prev').style.display='block';
-  $('prev').textContent=resultText.slice(0,1200)+(resultText.length>1200?'\n...(预览截断)':'');
-  $('dl').style.display='inline-block';
+  var raw = $('src').value;
+  if (raw.trim() === '') { alert('先粘贴内容或上传文件'); return; }
+
+  var parsed = parseAll(raw);
+  var items = parsed.items;
+  var epg = parsed.epg || $('epg').value.trim();
+
+  var isM3u = /#EXTM3U/i.test(raw) || /#EXTINF:/i.test(raw);
+  var dir = $('mode').value;
+  if (dir === 'auto') dir = isM3u ? 'm3u2txt' : 'txt2m3u';
+
+  var dup = 0;
+  if ($('dedup').checked) {
+    var r = dedupItems(items);
+    items = r.items; dup = r.dup;
+  }
+
+  resultExt = dir === 'txt2m3u' ? 'm3u' : 'txt';
+  resultText = dir === 'txt2m3u' ? buildM3u(epg, items) : buildTxt(epg, items);
+
+  var s = summarize(items);
+  $('msg').innerHTML = '<div class="msg">已生成 ' + resultExt.toUpperCase() + '（' + (dir === 'txt2m3u' ? 'TXT → M3U' : 'M3U → TXT') + '）</div>'
+    + '<div class="stat">共 ' + s.count + ' 条，' + s.groups + ' 个分组'
+    + ($('dedup').checked ? '，去重 ' + dup + ' 条' : '')
+    + (s.emptyName ? '，' + s.emptyName + ' 条无名称' : '') + '</div>';
+  $('prev').style.display = 'block';
+  $('prev').textContent = resultText.slice(0, 1500) + (resultText.length > 1500 ? '\n\n…（仅预览前 1500 字，下载是完整的）' : '');
+  $('dl').style.display = 'inline-block';
 }
+
 function download(){
-  const blob=new Blob([resultText],{type:'text/plain;charset=utf-8'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-  a.download=($('fname').value||'iptv')+'.'+resultExt;a.click();URL.revokeObjectURL(a.href);
+  var text = ($('bom').checked ? '\uFEFF' : '') + resultText;
+  var blob = new Blob([text], {type: 'text/plain;charset=utf-8'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = ($('fname').value.trim() || 'iptv') + '.' + resultExt;
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
 }
-function clearAll(){$('src').value='';$('msg').innerHTML='';$('prev').style.display='none';$('dl').style.display='none';$('file').value=''}
+
+function clearAll(){
+  $('src').value = ''; $('msg').innerHTML = '';
+  $('prev').style.display = 'none'; $('dl').style.display = 'none';
+  $('file').value = '';
+}
 </script>
 </body>
 </html>
